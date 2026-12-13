@@ -15,7 +15,7 @@ svm = joblib.load("svm_model.joblib")
 tfidf = joblib.load("tfidf_vectorizer.joblib")
 
 # Gemini setup
-client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
 
 MODEL = "gemini-3.5-flash"
 
