@@ -1,0 +1,9 @@
+# raw data is large and public (download from Kaggle)
+data/Fake.csv
+data/True.csv
+# never commit secrets
+.env
+*.key
+__pycache__/
+.ipynb_checkpoints/
+.DS_Store
