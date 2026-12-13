@@ -1,7 +1,4 @@
-pandas
-numpy
+streamlit
 scikit-learn
-matplotlib
 joblib
-gradio
-google-generativeai
+google-genai
