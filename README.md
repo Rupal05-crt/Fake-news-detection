@@ -1,17 +1,32 @@
 # Fake News Detection on Social Media (ML + LLM)
+A hybrid fake news detector. A TF-IDF + Linear SVM classifier screens each post, and a Gemini
+large language model (LLM) verifies the uncertain or claim-heavy ones, returning a verdict
+(REAL, FAKE or UNCERTAIN) with a short reason.
+Live demo: https://fake-news-detection-rupal.streamlit.app/ (Free apps sleep when idle. If it says
+the app is sleeping, click the wake-up button and wait about a minute.)
 
-A hybrid detector: a TF-IDF + Linear SVM classifier screens posts, and a Gemini LLM verifies the uncertain or claim-heavy ones, returning a verdict (REAL / FAKE / UNCERTAIN) with a reason.
+## Why this project?
+A classifier trained on news articles can score very high and still learn only writing style and
+source habits. This project builds the standard ML pipeline, shows where it fails on short socialmedia-style posts, and adds an LLM stage to handle those cases.
 
 ## Dataset
 ISOT Fake and Real News (Kaggle). 44,898 articles, 39,071 after cleaning (duplicates, empty rows, URLs, symbols; the "(Reuters)" tag and the `subject`/`date` columns were removed because they leak the label). Download `Fake.csv` and `True.csv` into `data/` (they are not stored in this repo).
 
 ## Method
-1. Clean text and save `cleaned_data.csv`
-2. Stratified **4:1 split** (31,256 train / 7,815 test, `random_state=42`)
-3. TF-IDF (5,000 features, fit on train only)
-4. Compare Logistic Regression, Naive Bayes, Linear SVM, Random Forest
-5. 5-fold cross-validation and GridSearchCV on the training set only; final evaluation once on the test set
-6. Hybrid layer: SVM first, Gemini for uncertain or claim-heavy posts
+1. Collect and label the two files (0 = fake, 1 = real).
+2. Clean: merge title and text, remove URLs, symbols and numbers, remove duplicates and
+very short rows. The subject and date columns and the (Reuters) tag are removed
+because they leak the label.
+3. Save cleaned_data.csv and split 4:1.
+4. Explore (EDA): class balance, article length, IQR outliers, top words per class.
+5. Features: TF-IDF (5,000 terms, English stop words removed), fitted on the training set only.
+6. Models: Logistic Regression (baseline), Naive Bayes, Linear SVM, Random Forest.
+7. Validation: stratified 5-fold cross-validation and GridSearchCV on the training set only; the
+test set is used once at the end.
+8. Evaluation: accuracy, precision, recall, F1, confusion matrix, ROC-AUC, train vs test gap.
+9. Hybrid system: the SVM answers when its score is confident (|score| >= 1.0) and the post
+has no claim words; otherwise Gemini ( gemini-3.5-flash , temperature 0, JSON output)
+decides and may answer UNCERTAIN.
 
 ## Results (test set, 7,815 articles)
 | Model | CV F1 | Test acc | Train acc | ROC-AUC |
@@ -24,9 +39,13 @@ ISOT Fake and Real News (Kaggle). 44,898 articles, 39,071 after cleaning (duplic
 SVM confusion matrix: 3,523 TN, 57 FP (fake passed as real), 37 FN, 4,198 TP. Best `C` = 1.
 
 ## Limitations
-- ISOT is easy and source-biased: the model learns writing style, not truth. On 9 hand-written social-media-style posts the SVM alone got 3 right; the hybrid got 5 of the 6 it answered and returned UNCERTAIN on 3. Nine posts is an illustration, not an error rate.
-- The LLM can hallucinate and has no live data.
-- A confident SVM score can still be wrong (casual but true posts).
+- ISOT is easy and source-biased, so high accuracy does not show that the model understands
+truth.
+The classifier learns writing style and source habits.
+The LLM can hallucinate, has no live data, and may give different answers across model
+versions.
+A confident SVM score can still be wrong, in which case the LLM is never asked.
+The claim-word list is a simple heuristic, and only English text is supported.
 
 ## Run it
 ```bash
@@ -44,3 +63,11 @@ models/      svm_model.joblib, tfidf_vectorizer.joblib
 reports/     figures, report, presentation
 app.py       Gradio demo
 ```
+
+## Tech stack 
+Python, pandas, NumPy, scikit-learn, matplotlib, joblib, Streamlit, Google Gemini API, Google
+Colab, GitHub.
+
+## Author
+Rupal Samanta, BTech CSE in cloud computing, Techno India University, Dataset: Ahmed, Traore and Saad (2017), ISOT
+Fake News Dataset, University of Victoria.
