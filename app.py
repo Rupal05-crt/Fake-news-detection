@@ -1,97 +1,129 @@
-"""Fake news detector: SVM (TF-IDF) first, Gemini LLM for uncertain or claim-heavy posts.
 
-Run:  export GEMINI_API_KEY=your_key   (Windows: set GEMINI_API_KEY=your_key)
-      python app.py
-"""
-import streamlit as st
-import joblib
-import re
+# Fake News Detection application using Streamlit, SVM and Gemini
 import json
 import os
-from google import genai
-from google.genai import types
+import re
+import time
+import joblib
+import streamlit as st
+import google.generativeai as genai
 
-svm = joblib.load("svm_model.joblib")
-tfidf = joblib.load("tfidf_vectorizer.joblib")
+# Load the trained model and TF-IDF vectorizer
+svm = joblib.load("models/svm_model.joblib")
+tfidf = joblib.load("models/tfidf_vectorizer.joblib")
 
-# Gemini setup
-client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+# Load Gemini API key
+api_key = os.environ.get("GEMINI_API_KEY")
 
-MODEL = "gemini-3.5-flash"
+try:
+    api_key = api_key or st.secrets.get("GEMINI_API_KEY")
+except Exception:
+    pass
 
-def clean(t):
-    t = re.sub(r"http\S+|www\S+", "", t)
-    t = re.sub(r"[^a-zA-Z\s]", "", t)
-    return re.sub(r"\s+", " ", t).strip().lower()
+llm = None
+
+if api_key:
+    genai.configure(api_key=api_key)
+    llm = genai.GenerativeModel("gemini-3.5-flash")
 
 CLAIM_WORDS = [
-    "study", "confirm", "cure", "cures", "causes",
-    "ban", "banned", "announced", "proves", "shows",
-    "scientists", "researchers", "doctors"
+    "study", "confirm", "cure", "cures", "causes", "ban",
+    "banned", "announced", "proves", "shows", "scientists",
+    "researchers", "doctors"
 ]
 
+def clean(t):
+    t = re.sub(r"^.*?\(reuters\)\s*-?\s*", "", t, flags=re.I)
+    t = t.lower()
+    t = re.sub(r"http\S+|www\S+", "", t)
+    t = re.sub(r"[^a-z\s]", "", t)
+    return re.sub(r"\s+", " ", t).strip()
+
 def svm_score(post):
-    v = tfidf.transform([clean(post)])
-    return float(svm.decision_function(v)[0])
+    return float(svm.decision_function(tfidf.transform([clean(post)]))[0])
 
 def llm_verify(post):
-    prompt = f"""
-    Classify this social media post as REAL, FAKE, or UNCERTAIN.
-    Do not guess. Return JSON with verdict and one short reason.
+    if llm is None:
+        return {
+            "verdict": "UNCERTAIN",
+            "reason": "Gemini API key is not configured."
+        }
 
-    Post: {post}
-    """
+    prompt = f"""You are a careful fact-checking assistant.
+Judge whether this social media post is likely REAL or FAKE.
+If you cannot judge without live data, answer UNCERTAIN.
+Do not guess.
+Return only JSON:
+{{"verdict": "REAL" or "FAKE" or "UNCERTAIN",
+"reason": "one short sentence"}}
 
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            temperature=0
-        )
+Post: {post}"""
+
+    response = llm.generate_content(
+        prompt,
+        generation_config={
+            "response_mime_type": "application/json",
+            "temperature": 0
+        }
     )
+
     return json.loads(response.text)
 
-def hybrid_predict(post):
+def hybrid_predict(post, threshold=1.0):
     score = svm_score(post)
-    has_claim = any(w in post.lower() for w in CLAIM_WORDS)
 
-    if abs(score) >= 1.0 and not has_claim:
+    if abs(score) >= threshold and not any(
+        word in post.lower() for word in CLAIM_WORDS
+    ):
         return {
+            "stage": "ML",
             "verdict": "REAL" if score > 0 else "FAKE",
             "score": round(score, 2),
-            "stage": "ML",
-            "reason": "Confident SVM prediction"
+            "reason": "Confident SVM score"
         }
 
     result = llm_verify(post)
     result.update({
-        "score": round(score, 2),
-        "stage": "ML + LLM"
+        "stage": "ML + LLM",
+        "score": round(score, 2)
     })
+
+    time.sleep(2)
     return result
 
 # Streamlit interface
-st.set_page_config(page_title="Fake News Detector", page_icon="🔍")
+st.set_page_config(
+    page_title="Fake News Detector",
+    page_icon="🔍",
+    layout="centered"
+)
 
 st.title("🔍 Fake News Detector")
-st.write("Hybrid detection using Machine Learning and Gemini AI.")
+st.subheader("Machine Learning + Gemini AI")
+st.write("Check whether a social media post is likely to be fake or real.")
 
-post = st.text_area("Paste a news article or social media post:")
+post = st.text_area(
+    "Paste a social media post",
+    height=150,
+    placeholder="Enter news or a social media claim here..."
+)
 
-if st.button("Check News"):
-    if post.strip():
-        with st.spinner("Analysing..."):
+if st.button("Verify News", type="primary"):
+    if not post.strip():
+        st.warning("Please enter a post first.")
+
+    else:
+        with st.spinner("Analyzing the post..."):
             try:
                 result = hybrid_predict(post)
 
-                st.subheader("Detection Result")
+                st.subheader("Verification Results")
                 st.write("**Verdict:**", result["verdict"])
                 st.write("**SVM Score:**", result["score"])
-                st.write("**Handled By:**", result["stage"])
+                st.write("**Handled by:**", result["stage"])
                 st.write("**Reason:**", result["reason"])
 
             except Exception as e:
-                st.error(str(e))
-    else:
-        st.warning("Please enter some text.")
+                st.error(f"An error occurred: {e}")
+
+
